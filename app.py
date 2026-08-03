@@ -34,8 +34,15 @@ PIPER_DEFAULT_MODEL = "en_US-lessac-medium.onnx"  # path to the downloaded .onnx
 MAX_CHUNK_CHARS = 1500  # sentence-safe chunk size fed to the engine
 CHATTERBOX_MAX_CHUNK_CHARS = 300  # Chatterbox caps each generate() (~40s); keep chunks small
 MP3_BITRATE = "64k"     # plenty for speech; raise to 128k if you prefer
-PREVIEW_TEXT = "This is a preview of the selected voice for Textcast."
 VOICES_DIR = "voices"   # reference-audio clips for Chatterbox voice cloning
+
+
+def preview_text(label: str) -> str:
+    """Spoken preview line that names the voice. Sanitizes the label for speech:
+    drops any file extension and turns underscores/hyphens into spaces
+    (so 'ca_female_3.wav' is spoken as 'ca female 3')."""
+    spoken = os.path.splitext(label)[0].replace("_", " ").replace("-", " ")
+    return f"You are listening to {spoken}. This is a voice preview for Textcast."
 
 # Lazy-loaded singletons so models load once, not per request
 _kokoro_pipeline = None
@@ -118,9 +125,10 @@ def preview_voice(engine, kokoro_voice, ref_voice_filename, piper_model_path) ->
         return None
 
     if engine.startswith("Kokoro"):
+        text = preview_text(kokoro_voice)
         pipeline = get_kokoro()
         parts = []
-        for _, _, audio in pipeline(PREVIEW_TEXT, voice=kokoro_voice):
+        for _, _, audio in pipeline(text, voice=kokoro_voice):
             parts.append(np.asarray(audio, dtype=np.float32))
         if not parts:
             raise gr.Error(f"Could not generate a preview for voice '{kokoro_voice}'.")
@@ -137,12 +145,14 @@ def preview_voice(engine, kokoro_voice, ref_voice_filename, piper_model_path) ->
             raise gr.Error(f"Reference voice not found at '{ref_path}'.")
         variant = "turbo" if engine.startswith("Chatterbox Turbo") else "standard"
         model = get_chatterbox(variant)
-        wav = model.generate(PREVIEW_TEXT, audio_prompt_path=ref_path)
+        text = preview_text(ref_voice_filename)
+        wav = model.generate(text, audio_prompt_path=ref_path)
         audio = np.atleast_1d(wav.detach().to("cpu").squeeze().numpy().astype(np.float32))
         return model.sr, audio
 
     # Piper: reuse the standard synthesis path on a single preview chunk.
-    audio, sr = synth_piper([PREVIEW_TEXT], piper_model_path, _noop)
+    text = preview_text(os.path.basename(piper_model_path))
+    audio, sr = synth_piper([text], piper_model_path, _noop)
     return sr, audio
 
 
