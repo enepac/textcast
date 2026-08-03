@@ -34,11 +34,21 @@ PIPER_DEFAULT_MODEL = "en_US-lessac-medium.onnx"  # path to the downloaded .onnx
 MAX_CHUNK_CHARS = 1500  # sentence-safe chunk size fed to the engine
 MP3_BITRATE = "64k"     # plenty for speech; raise to 128k if you prefer
 PREVIEW_TEXT = "This is a preview of the selected voice for Textcast."
+VOICES_DIR = "voices"   # reference-audio clips for Chatterbox voice cloning
 
 # Lazy-loaded singletons so models load once, not per request
 _kokoro_pipeline = None
 _piper_voice = None
 _piper_voice_path = None
+_chatterbox_model = None
+
+
+def list_reference_voices() -> list[str]:
+    """Sorted reference-audio filenames in VOICES_DIR (empty if the dir is absent)."""
+    if not os.path.isdir(VOICES_DIR):
+        return []
+    exts = (".wav", ".mp3", ".flac")
+    return sorted(f for f in os.listdir(VOICES_DIR) if f.lower().endswith(exts))
 
 
 # ----------------------------------------------------------------------
@@ -154,6 +164,43 @@ def synth_piper(chunks: list[str], model_path: str, progress) -> tuple[np.ndarra
 
 
 # ----------------------------------------------------------------------
+# Engine: Chatterbox (voice cloning)
+# ----------------------------------------------------------------------
+def get_chatterbox():
+    global _chatterbox_model
+    if _chatterbox_model is None:
+        import torch
+        from chatterbox.tts import ChatterboxTTS  # imported lazily; heavy dependency
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        _chatterbox_model = ChatterboxTTS.from_pretrained(device=device)
+        print(f"[Textcast] Chatterbox running on: {device}")
+    return _chatterbox_model
+
+
+def synth_chatterbox(chunks: list[str], ref_voice_filename: str, progress) -> tuple[np.ndarray, int]:
+    if not ref_voice_filename:
+        raise gr.Error(
+            "Select a reference voice for Chatterbox. Drop a .wav/.mp3/.flac clip "
+            f"into the '{VOICES_DIR}/' folder, then click 'Rescan voices'."
+        )
+    ref_path = os.path.join(VOICES_DIR, ref_voice_filename)
+    if not os.path.exists(ref_path):
+        raise gr.Error(f"Reference voice not found at '{ref_path}'.")
+
+    model = get_chatterbox()
+    parts = []
+    total = len(chunks)
+    for i, chunk in enumerate(chunks):
+        wav = model.generate(chunk, audio_prompt_path=ref_path)
+        audio = np.atleast_1d(wav.detach().to("cpu").squeeze().numpy().astype(np.float32))
+        parts.append(audio)
+        progress((i + 1) / total, desc=f"Chatterbox: chunk {i + 1}/{total}")
+    if not parts:
+        raise gr.Error("No audio was generated. Is the text file empty?")
+    return np.concatenate(parts), model.sr
+
+
+# ----------------------------------------------------------------------
 # MP3 export
 # ----------------------------------------------------------------------
 def wav_to_mp3(audio: np.ndarray, sample_rate: int, out_basename: str) -> str:
@@ -178,7 +225,7 @@ def wav_to_mp3(audio: np.ndarray, sample_rate: int, out_basename: str) -> str:
 # ----------------------------------------------------------------------
 # Main conversion handler
 # ----------------------------------------------------------------------
-def convert(files, engine, kokoro_voice, piper_model_path, progress=gr.Progress()):
+def convert(files, engine, kokoro_voice, piper_model_path, chatterbox_voice, progress=gr.Progress()):
     if not files:
         raise gr.Error("Upload at least one .txt file first.")
 
@@ -211,6 +258,8 @@ def convert(files, engine, kokoro_voice, piper_model_path, progress=gr.Progress(
 
         if engine.startswith("Kokoro"):
             audio, sr = synth_kokoro(chunks, kokoro_voice, file_progress)
+        elif engine.startswith("Chatterbox"):
+            audio, sr = synth_chatterbox(chunks, chatterbox_voice, file_progress)
         else:
             audio, sr = synth_piper(chunks, piper_model_path, file_progress)
 
@@ -257,6 +306,7 @@ with gr.Blocks(title="Text → MP3 (open-source TTS)") as demo:
                 choices=[
                     "Kokoro (best quality, GPU-accelerated)",
                     "Piper (fastest on CPU, MIT)",
+                    "Chatterbox (voice cloning, MIT)",
                 ],
                 value="Kokoro (best quality, GPU-accelerated)",
                 label="TTS engine",
@@ -271,6 +321,11 @@ with gr.Blocks(title="Text → MP3 (open-source TTS)") as demo:
                 value=PIPER_DEFAULT_MODEL,
                 label="Piper model path (.onnx, ignored when using Kokoro)",
             )
+            chatterbox_voice = gr.Dropdown(
+                choices=list_reference_voices(),
+                label="Reference voice (Chatterbox only)",
+            )
+            rescan_btn = gr.Button("Rescan voices", size="sm")
 
     go = gr.Button("Convert to MP3", variant="primary")
     status = gr.Markdown()
@@ -278,7 +333,7 @@ with gr.Blocks(title="Text → MP3 (open-source TTS)") as demo:
 
     go.click(
         fn=convert,
-        inputs=[file_in, engine, kokoro_voice, piper_model_path],
+        inputs=[file_in, engine, kokoro_voice, piper_model_path, chatterbox_voice],
         outputs=[files_out, status],
     )
 
@@ -286,6 +341,12 @@ with gr.Blocks(title="Text → MP3 (open-source TTS)") as demo:
         fn=preview_voice,
         inputs=[kokoro_voice],
         outputs=[preview_audio],
+    )
+
+    rescan_btn.click(
+        fn=lambda: gr.update(choices=list_reference_voices()),
+        inputs=None,
+        outputs=[chatterbox_voice],
     )
 
 if __name__ == "__main__":
