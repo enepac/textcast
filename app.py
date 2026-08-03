@@ -75,8 +75,11 @@ def chunk_text(text: str, max_chars: int = MAX_CHUNK_CHARS) -> list[str]:
 def get_kokoro():
     global _kokoro_pipeline
     if _kokoro_pipeline is None:
+        import torch
         from kokoro import KPipeline  # imported lazily so Piper-only users don't need it
-        _kokoro_pipeline = KPipeline(lang_code="a")  # 'a' = American English
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        _kokoro_pipeline = KPipeline(lang_code="a", device=device)  # 'a' = American English
+        print(f"[Textcast] Kokoro running on: {device}")
     return _kokoro_pipeline
 
 
@@ -199,10 +202,10 @@ with gr.Blocks(title="Text → MP3 (open-source TTS)") as demo:
         with gr.Column():
             engine = gr.Dropdown(
                 choices=[
-                    "Kokoro (best quality, Apache 2.0)",
+                    "Kokoro (best quality, GPU-accelerated)",
                     "Piper (fastest on CPU, MIT)",
                 ],
-                value="Kokoro (best quality, Apache 2.0)",
+                value="Kokoro (best quality, GPU-accelerated)",
                 label="TTS engine",
             )
             kokoro_voice = gr.Dropdown(
