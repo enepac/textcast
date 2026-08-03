@@ -4,10 +4,12 @@ Turn a plain-text file into a downloadable MP3 using open-source, CPU-friendly
 text-to-speech. Upload a `.txt`, pick an engine and voice, get an MP3 back
 through a small [Gradio](https://www.gradio.app/) web UI.
 
-Two engines are bundled:
+Four engines are bundled:
 
-- **Kokoro-82M** (Apache 2.0) — best neutral narration quality, still CPU-friendly.
+- **Kokoro-82M** (Apache 2.0) — high-quality narration, GPU-accelerated.
 - **Piper** (MIT) — fastest on CPU, good for very long documents.
+- **Chatterbox** (MIT) — highest-quality voice cloning from a reference clip (GPU, slow).
+- **Chatterbox Turbo** (MIT) — fast voice cloning (GPU); the default cloning engine.
 
 ## Setup
 

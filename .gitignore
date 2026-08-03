@@ -1,5 +1,6 @@
 # Virtual environment
 tts-env/
+cv-env/
 venv/
 .venv/
 
