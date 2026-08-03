@@ -15,3 +15,6 @@ __pycache__/
 # Generated audio
 *.mp3
 *.wav
+
+# Scratch candidate clips from the voice-mining script (keep only curated ca_*.wav)
+voices/candidates/

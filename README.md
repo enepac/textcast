@@ -72,11 +72,26 @@ python app.py
 Then open http://127.0.0.1:7860 in your browser, upload a `.txt` file, choose an
 engine and voice, and click **Convert to MP3**.
 
-## Performance
+## Engines
 
-Measured on an RTX 3050 / typical CPU, Piper runs at roughly **11x real-time**.
-Kokoro is slower but higher quality. The app reports the exact speed
-(elapsed time, real-time factor, words/min) after each conversion.
+| Engine | Speed (RTF) | Hardware | Best for |
+| --- | --- | --- | --- |
+| **Piper** | 14.6x real-time | CPU | Fastest; bulk conversion |
+| **Chatterbox Turbo** | 1.4x real-time | GPU (warm) | Default for voice cloning |
+| **Kokoro** | — | GPU | High-quality narration |
+| **Chatterbox** | 0.4x real-time | GPU | Highest-quality cloning (slow) |
+
+All real-time factors were measured on an RTX 3050 laptop GPU / typical CPU.
+First runs are slower because models are downloaded on demand. The app reports
+the exact speed (elapsed time, real-time factor, words/min) after each
+conversion.
+
+### Reference voices
+
+The `voices/` folder ships 12 CC0 Canadian-accented clips (`ca_female_1-6`,
+`ca_male_1-6`) extracted from [Mozilla Common Voice](https://commonvoice.mozilla.org/)
+via `get_ca_voices.py`. Drop any `.wav`/`.mp3`/`.flac` into `voices/` and click
+**Rescan voices** in the UI to clone it with the Chatterbox engines.
 
 ## Notes
 
