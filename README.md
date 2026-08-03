@@ -92,8 +92,11 @@ conversion.
 
 The `voices/` folder ships 12 CC0 Canadian-accented clips (`ca_female_1-6`,
 `ca_male_1-6`) extracted from [Mozilla Common Voice](https://commonvoice.mozilla.org/)
-via `get_ca_voices.py`. Drop any `.wav`/`.mp3`/`.flac` into `voices/` and click
-**Rescan voices** in the UI to clone it with the Chatterbox engines.
+via `get_ca_voices.py`. Each clip is from a unique speaker (deduplicated by
+Common Voice `client_id`, one clip per contributor) and the set is verified
+pairwise-distinct with `audit_voices.py` — all pairs score below the 0.75
+Resemblyzer similarity threshold. Drop any `.wav`/`.mp3`/`.flac` into `voices/`
+and click **Rescan voices** in the UI to clone it with the Chatterbox engines.
 
 `audit_voices.py` checks the shipped voices for duplicate speakers via pairwise
 cosine similarity (`pip install resemblyzer`).
