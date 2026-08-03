@@ -33,6 +33,7 @@ KOKORO_VOICES = ["af_heart", "af_bella", "af_nicole", "am_adam", "am_michael", "
 PIPER_DEFAULT_MODEL = "en_US-lessac-medium.onnx"  # path to the downloaded .onnx voice
 MAX_CHUNK_CHARS = 1500  # sentence-safe chunk size fed to the engine
 MP3_BITRATE = "64k"     # plenty for speech; raise to 128k if you prefer
+PREVIEW_TEXT = "This is a preview of the selected voice for Textcast."
 
 # Lazy-loaded singletons so models load once, not per request
 _kokoro_pipeline = None
@@ -95,6 +96,18 @@ def synth_kokoro(chunks: list[str], voice: str, progress) -> tuple[np.ndarray, i
     if not parts:
         raise gr.Error("No audio was generated. Is the text file empty?")
     return np.concatenate(parts), KOKORO_SAMPLE_RATE
+
+
+def preview_voice(voice: str) -> tuple[int, np.ndarray]:
+    """Synthesize a short sample of the chosen Kokoro voice for playback.
+    Returns (sample_rate, audio) so gr.Audio can play it without an MP3 step."""
+    pipeline = get_kokoro()
+    parts = []
+    for _, _, audio in pipeline(PREVIEW_TEXT, voice=voice):
+        parts.append(np.asarray(audio, dtype=np.float32))
+    if not parts:
+        raise gr.Error(f"Could not generate a preview for voice '{voice}'.")
+    return KOKORO_SAMPLE_RATE, np.concatenate(parts)
 
 
 # ----------------------------------------------------------------------
@@ -252,6 +265,8 @@ with gr.Blocks(title="Text → MP3 (open-source TTS)") as demo:
                 choices=KOKORO_VOICES, value="af_heart",
                 label="Kokoro voice (ignored when using Piper)",
             )
+            preview_btn = gr.Button("Preview voice", size="sm")
+            preview_audio = gr.Audio(label="Voice preview")
             piper_model_path = gr.Textbox(
                 value=PIPER_DEFAULT_MODEL,
                 label="Piper model path (.onnx, ignored when using Kokoro)",
@@ -265,6 +280,12 @@ with gr.Blocks(title="Text → MP3 (open-source TTS)") as demo:
         fn=convert,
         inputs=[file_in, engine, kokoro_voice, piper_model_path],
         outputs=[files_out, status],
+    )
+
+    preview_btn.click(
+        fn=preview_voice,
+        inputs=[kokoro_voice],
+        outputs=[preview_audio],
     )
 
 if __name__ == "__main__":
