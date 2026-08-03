@@ -18,6 +18,7 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 import wave
 
 import numpy as np
@@ -174,6 +175,7 @@ def convert(file, engine, kokoro_voice, piper_model_path, progress=gr.Progress()
     chunks = chunk_text(text)
     word_count = len(text.split())
     progress(0, desc=f"{word_count:,} words → {len(chunks)} chunks. Generating…")
+    t_start = time.perf_counter()
 
     if engine.startswith("Kokoro"):
         audio, sr = synth_kokoro(chunks, kokoro_voice, progress)
@@ -183,10 +185,14 @@ def convert(file, engine, kokoro_voice, piper_model_path, progress=gr.Progress()
     duration_min = len(audio) / sr / 60
     base = os.path.splitext(os.path.basename(file.name))[0]
     mp3_path = wav_to_mp3(audio, sr, base)
+    elapsed = time.perf_counter() - t_start
+    rtf = (duration_min * 60) / elapsed if elapsed > 0 else 0
+    wpm = word_count / (elapsed / 60) if elapsed > 0 else 0
 
     summary = (
         f"Done. {word_count:,} words → {duration_min:.1f} minutes of audio "
-        f"({len(chunks)} chunks, {engine.split(' ')[0]})."
+        f"({len(chunks)} chunks, {engine.split(' ')[0]}).\n\n"
+        f"**Speed:** {elapsed:.1f}s processing · {rtf:.1f}x real-time · {wpm:,.0f} words/min"
     )
     return mp3_path, summary
 
