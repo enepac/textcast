@@ -42,6 +42,7 @@ _kokoro_pipeline = None
 _piper_voice = None
 _piper_voice_path = None
 _chatterbox_model = None
+_chatterbox_variant = None
 
 
 def list_reference_voices() -> list[str]:
@@ -167,18 +168,29 @@ def synth_piper(chunks: list[str], model_path: str, progress) -> tuple[np.ndarra
 # ----------------------------------------------------------------------
 # Engine: Chatterbox (voice cloning)
 # ----------------------------------------------------------------------
-def get_chatterbox():
-    global _chatterbox_model
+def get_chatterbox(variant: str = "standard"):
+    global _chatterbox_model, _chatterbox_variant
+    import torch  # needed both for load and for freeing the other variant
+    if _chatterbox_model is not None and _chatterbox_variant != variant:
+        # Drop the other variant first so both never sit in VRAM together (6 GB cards).
+        _chatterbox_model = None
+        _chatterbox_variant = None
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
     if _chatterbox_model is None:
-        import torch
-        from chatterbox.tts import ChatterboxTTS  # imported lazily; heavy dependency
+        if variant == "turbo":
+            from chatterbox.tts_turbo import ChatterboxTurboTTS as _Chatterbox  # lazy; heavy
+        else:
+            from chatterbox.tts import ChatterboxTTS as _Chatterbox  # lazy; heavy
         device = "cuda" if torch.cuda.is_available() else "cpu"
-        _chatterbox_model = ChatterboxTTS.from_pretrained(device=device)
-        print(f"[Textcast] Chatterbox running on: {device}")
+        _chatterbox_model = _Chatterbox.from_pretrained(device=device)
+        _chatterbox_variant = variant
+        print(f"[Textcast] Chatterbox ({variant}) running on: {device}")
     return _chatterbox_model
 
 
-def synth_chatterbox(chunks: list[str], ref_voice_filename: str, progress) -> tuple[np.ndarray, int]:
+def synth_chatterbox(chunks: list[str], ref_voice_filename: str, progress,
+                     variant: str = "standard") -> tuple[np.ndarray, int]:
     if not ref_voice_filename:
         raise gr.Error(
             "Select a reference voice for Chatterbox. Drop a .wav/.mp3/.flac clip "
@@ -188,7 +200,7 @@ def synth_chatterbox(chunks: list[str], ref_voice_filename: str, progress) -> tu
     if not os.path.exists(ref_path):
         raise gr.Error(f"Reference voice not found at '{ref_path}'.")
 
-    model = get_chatterbox()
+    model = get_chatterbox(variant)
     parts = []
     total = len(chunks)
     for i, chunk in enumerate(chunks):
@@ -263,7 +275,8 @@ def convert(files, engine, kokoro_voice, piper_model_path, chatterbox_voice, pro
         if engine.startswith("Kokoro"):
             audio, sr = synth_kokoro(chunks, kokoro_voice, file_progress)
         elif engine.startswith("Chatterbox"):
-            audio, sr = synth_chatterbox(chunks, chatterbox_voice, file_progress)
+            variant = "turbo" if engine.startswith("Chatterbox Turbo") else "standard"
+            audio, sr = synth_chatterbox(chunks, chatterbox_voice, file_progress, variant)
         else:
             audio, sr = synth_piper(chunks, piper_model_path, file_progress)
 
@@ -311,6 +324,7 @@ with gr.Blocks(title="Text → MP3 (open-source TTS)") as demo:
                     "Kokoro (best quality, GPU-accelerated)",
                     "Piper (fastest on CPU, MIT)",
                     "Chatterbox (voice cloning, MIT)",
+                    "Chatterbox Turbo (fast cloning, MIT)",
                 ],
                 value="Kokoro (best quality, GPU-accelerated)",
                 label="TTS engine",
