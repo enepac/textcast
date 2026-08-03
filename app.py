@@ -165,36 +165,69 @@ def wav_to_mp3(audio: np.ndarray, sample_rate: int, out_basename: str) -> str:
 # ----------------------------------------------------------------------
 # Main conversion handler
 # ----------------------------------------------------------------------
-def convert(file, engine, kokoro_voice, piper_model_path, progress=gr.Progress()):
-    if file is None:
-        raise gr.Error("Upload a .txt file first.")
-    text = read_text_file(file.name)
-    if not text.strip():
-        raise gr.Error("The uploaded file is empty.")
+def convert(files, engine, kokoro_voice, piper_model_path, progress=gr.Progress()):
+    if not files:
+        raise gr.Error("Upload at least one .txt file first.")
 
-    chunks = chunk_text(text)
-    word_count = len(text.split())
-    progress(0, desc=f"{word_count:,} words → {len(chunks)} chunks. Generating…")
-    t_start = time.perf_counter()
+    total_files = len(files)
+    mp3_paths = []
+    lines = []
+    tot_words = 0
+    tot_min = 0.0
+    tot_elapsed = 0.0
 
-    if engine.startswith("Kokoro"):
-        audio, sr = synth_kokoro(chunks, kokoro_voice, progress)
-    else:
-        audio, sr = synth_piper(chunks, piper_model_path, progress)
+    for idx, file in enumerate(files):
+        name = os.path.basename(file.name)
+        text = read_text_file(file.name)
+        if not text.strip():
+            lines.append(f"- **{name}** — skipped (empty file)")
+            continue
 
-    duration_min = len(audio) / sr / 60
-    base = os.path.splitext(os.path.basename(file.name))[0]
-    mp3_path = wav_to_mp3(audio, sr, base)
-    elapsed = time.perf_counter() - t_start
-    rtf = (duration_min * 60) / elapsed if elapsed > 0 else 0
-    wpm = word_count / (elapsed / 60) if elapsed > 0 else 0
+        chunks = chunk_text(text)
+        word_count = len(text.split())
 
+        # Map this file's 0..1 chunk fraction onto the whole-batch progress bar.
+        def file_progress(frac, desc="", _idx=idx, _name=name):
+            progress((_idx + frac) / total_files,
+                     desc=f"[{_idx + 1}/{total_files}] {_name} — {desc}")
+
+        progress(idx / total_files,
+                 desc=f"[{idx + 1}/{total_files}] {name}: "
+                      f"{word_count:,} words → {len(chunks)} chunks. Generating…")
+        t_start = time.perf_counter()
+
+        if engine.startswith("Kokoro"):
+            audio, sr = synth_kokoro(chunks, kokoro_voice, file_progress)
+        else:
+            audio, sr = synth_piper(chunks, piper_model_path, file_progress)
+
+        duration_min = len(audio) / sr / 60
+        base = os.path.splitext(name)[0]
+        mp3_path = wav_to_mp3(audio, sr, base)
+        elapsed = time.perf_counter() - t_start
+        rtf = (duration_min * 60) / elapsed if elapsed > 0 else 0
+
+        mp3_paths.append(mp3_path)
+        tot_words += word_count
+        tot_min += duration_min
+        tot_elapsed += elapsed
+        lines.append(
+            f"- **{name}** — {word_count:,} words → {duration_min:.1f} min audio "
+            f"({elapsed:.1f}s, {rtf:.1f}x real-time)"
+        )
+
+    if not mp3_paths:
+        raise gr.Error("No audio was generated — every uploaded file was empty.")
+
+    overall_rtf = (tot_min * 60) / tot_elapsed if tot_elapsed > 0 else 0
     summary = (
-        f"Done. {word_count:,} words → {duration_min:.1f} minutes of audio "
-        f"({len(chunks)} chunks, {engine.split(' ')[0]}).\n\n"
-        f"**Speed:** {elapsed:.1f}s processing · {rtf:.1f}x real-time · {wpm:,.0f} words/min"
+        f"Converted {len(mp3_paths)} of {total_files} file(s) with "
+        f"{engine.split(' ')[0]}.\n\n"
+        + "\n".join(lines)
+        + f"\n\n**Batch total:** {tot_words:,} words → {tot_min:.1f} min audio · "
+          f"{tot_elapsed:.1f}s processing · {overall_rtf:.1f}x real-time"
     )
-    return mp3_path, summary
+    return mp3_paths, summary
 
 
 # ----------------------------------------------------------------------
@@ -204,7 +237,8 @@ with gr.Blocks(title="Text → MP3 (open-source TTS)") as demo:
     gr.Markdown("## Text file → MP3\nUpload a .txt file, pick an engine, get an MP3.")
 
     with gr.Row():
-        file_in = gr.File(label="Upload text file (.txt)", file_types=[".txt"])
+        file_in = gr.File(label="Upload text file(s) (.txt)", file_types=[".txt"],
+                          file_count="multiple")
         with gr.Column():
             engine = gr.Dropdown(
                 choices=[
@@ -225,12 +259,12 @@ with gr.Blocks(title="Text → MP3 (open-source TTS)") as demo:
 
     go = gr.Button("Convert to MP3", variant="primary")
     status = gr.Markdown()
-    audio_out = gr.Audio(label="Result (playable, downloadable)", type="filepath")
+    files_out = gr.Files(label="Converted MP3s")
 
     go.click(
         fn=convert,
         inputs=[file_in, engine, kokoro_voice, piper_model_path],
-        outputs=[audio_out, status],
+        outputs=[files_out, status],
     )
 
 if __name__ == "__main__":
