@@ -247,7 +247,7 @@ def convert(files, engine, kokoro_voice, piper_model_path, progress=gr.Progress(
 # UI
 # ----------------------------------------------------------------------
 with gr.Blocks(title="Text → MP3 (open-source TTS)") as demo:
-    gr.Markdown("## Text file → MP3\nUpload a .txt file, pick an engine, get an MP3.")
+    gr.Markdown("## Text file → MP3\nUpload one or more .txt files, pick an engine, get an MP3 per file.")
 
     with gr.Row():
         file_in = gr.File(label="Upload text file(s) (.txt)", file_types=[".txt"],
