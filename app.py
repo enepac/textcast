@@ -110,16 +110,40 @@ def synth_kokoro(chunks: list[str], voice: str, progress) -> tuple[np.ndarray, i
     return np.concatenate(parts), KOKORO_SAMPLE_RATE
 
 
-def preview_voice(voice: str) -> tuple[int, np.ndarray]:
-    """Synthesize a short sample of the chosen Kokoro voice for playback.
-    Returns (sample_rate, audio) so gr.Audio can play it without an MP3 step."""
-    pipeline = get_kokoro()
-    parts = []
-    for _, _, audio in pipeline(PREVIEW_TEXT, voice=voice):
-        parts.append(np.asarray(audio, dtype=np.float32))
-    if not parts:
-        raise gr.Error(f"Could not generate a preview for voice '{voice}'.")
-    return KOKORO_SAMPLE_RATE, np.concatenate(parts)
+def preview_voice(engine, kokoro_voice, ref_voice_filename, piper_model_path) -> tuple[int, np.ndarray]:
+    """Synthesize a short sample with the selected engine/voice for playback.
+    Dispatches on the same engine-name prefixes convert() uses. Returns
+    (sample_rate, audio) so gr.Audio can play it without an MP3 step."""
+    def _noop(*_a, **_k):  # previews are short; no progress reporting needed
+        return None
+
+    if engine.startswith("Kokoro"):
+        pipeline = get_kokoro()
+        parts = []
+        for _, _, audio in pipeline(PREVIEW_TEXT, voice=kokoro_voice):
+            parts.append(np.asarray(audio, dtype=np.float32))
+        if not parts:
+            raise gr.Error(f"Could not generate a preview for voice '{kokoro_voice}'.")
+        return KOKORO_SAMPLE_RATE, np.concatenate(parts)
+
+    if engine.startswith("Chatterbox"):
+        if not ref_voice_filename:
+            raise gr.Error(
+                "Select a reference voice for Chatterbox. Drop a .wav/.mp3/.flac clip "
+                f"into the '{VOICES_DIR}/' folder, then click 'Rescan voices'."
+            )
+        ref_path = os.path.join(VOICES_DIR, ref_voice_filename)
+        if not os.path.exists(ref_path):
+            raise gr.Error(f"Reference voice not found at '{ref_path}'.")
+        variant = "turbo" if engine.startswith("Chatterbox Turbo") else "standard"
+        model = get_chatterbox(variant)
+        wav = model.generate(PREVIEW_TEXT, audio_prompt_path=ref_path)
+        audio = np.atleast_1d(wav.detach().to("cpu").squeeze().numpy().astype(np.float32))
+        return model.sr, audio
+
+    # Piper: reuse the standard synthesis path on a single preview chunk.
+    audio, sr = synth_piper([PREVIEW_TEXT], piper_model_path, _noop)
+    return sr, audio
 
 
 # ----------------------------------------------------------------------
@@ -331,9 +355,9 @@ with gr.Blocks(title="Text → MP3 (open-source TTS)") as demo:
             )
             kokoro_voice = gr.Dropdown(
                 choices=KOKORO_VOICES, value="af_heart",
-                label="Kokoro voice (ignored when using Piper)",
+                label="Kokoro voice",
             )
-            preview_btn = gr.Button("Preview voice", size="sm")
+            preview_btn = gr.Button("Preview selected voice", size="sm")
             preview_audio = gr.Audio(label="Voice preview")
             piper_model_path = gr.Textbox(
                 value=PIPER_DEFAULT_MODEL,
@@ -357,7 +381,7 @@ with gr.Blocks(title="Text → MP3 (open-source TTS)") as demo:
 
     preview_btn.click(
         fn=preview_voice,
-        inputs=[kokoro_voice],
+        inputs=[engine, kokoro_voice, chatterbox_voice, piper_model_path],
         outputs=[preview_audio],
     )
 
