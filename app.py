@@ -32,6 +32,7 @@ KOKORO_SAMPLE_RATE = 24000
 KOKORO_VOICES = ["af_heart", "af_bella", "af_nicole", "am_adam", "am_michael", "bf_emma", "bm_george"]
 PIPER_DEFAULT_MODEL = "en_US-lessac-medium.onnx"  # path to the downloaded .onnx voice
 MAX_CHUNK_CHARS = 1500  # sentence-safe chunk size fed to the engine
+CHATTERBOX_MAX_CHUNK_CHARS = 300  # Chatterbox caps each generate() (~40s); keep chunks small
 MP3_BITRATE = "64k"     # plenty for speech; raise to 128k if you prefer
 PREVIEW_TEXT = "This is a preview of the selected voice for Textcast."
 VOICES_DIR = "voices"   # reference-audio clips for Chatterbox voice cloning
@@ -243,7 +244,10 @@ def convert(files, engine, kokoro_voice, piper_model_path, chatterbox_voice, pro
             lines.append(f"- **{name}** — skipped (empty file)")
             continue
 
-        chunks = chunk_text(text)
+        if engine.startswith("Chatterbox"):
+            chunks = chunk_text(text, CHATTERBOX_MAX_CHUNK_CHARS)
+        else:
+            chunks = chunk_text(text)
         word_count = len(text.split())
 
         # Map this file's 0..1 chunk fraction onto the whole-batch progress bar.
