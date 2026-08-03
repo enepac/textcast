@@ -1,0 +1,228 @@
+"""
+Text-to-MP3 converter with selectable open-source TTS engines.
+
+Engines:
+  - Kokoro-82M  (Apache 2.0, best neutral narration quality, CPU-friendly)
+  - Piper       (fastest on CPU, good for very long documents)
+
+Setup (see README steps in chat):
+  pip install gradio kokoro soundfile numpy piper-tts
+  sudo apt-get install espeak-ng ffmpeg        # Linux / WSL
+  python -m piper.download_voices en_US-lessac-medium
+Run:
+  python app.py
+Then open http://127.0.0.1:7860 in your browser.
+"""
+
+import os
+import re
+import subprocess
+import tempfile
+import wave
+
+import numpy as np
+import soundfile as sf
+import gradio as gr
+
+# ----------------------------------------------------------------------
+# Config
+# ----------------------------------------------------------------------
+KOKORO_SAMPLE_RATE = 24000
+KOKORO_VOICES = ["af_heart", "af_bella", "af_nicole", "am_adam", "am_michael", "bf_emma", "bm_george"]
+PIPER_DEFAULT_MODEL = "en_US-lessac-medium.onnx"  # path to the downloaded .onnx voice
+MAX_CHUNK_CHARS = 1500  # sentence-safe chunk size fed to the engine
+MP3_BITRATE = "64k"     # plenty for speech; raise to 128k if you prefer
+
+# Lazy-loaded singletons so models load once, not per request
+_kokoro_pipeline = None
+_piper_voice = None
+_piper_voice_path = None
+
+
+# ----------------------------------------------------------------------
+# Text handling
+# ----------------------------------------------------------------------
+def read_text_file(path: str) -> str:
+    with open(path, "r", encoding="utf-8", errors="ignore") as f:
+        return f.read()
+
+
+def chunk_text(text: str, max_chars: int = MAX_CHUNK_CHARS) -> list[str]:
+    """Split long text into sentence-safe chunks so the engine never
+    receives an unbounded input and progress can be reported."""
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
+    chunks, current = [], ""
+    for para in paragraphs:
+        sentences = re.split(r"(?<=[.!?])\s+", para)
+        for sentence in sentences:
+            sentence = sentence.strip()
+            if not sentence:
+                continue
+            if len(current) + len(sentence) + 1 <= max_chars:
+                current = f"{current} {sentence}".strip()
+            else:
+                if current:
+                    chunks.append(current)
+                current = sentence  # a single overlong sentence becomes its own chunk
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+# ----------------------------------------------------------------------
+# Engine: Kokoro
+# ----------------------------------------------------------------------
+def get_kokoro():
+    global _kokoro_pipeline
+    if _kokoro_pipeline is None:
+        from kokoro import KPipeline  # imported lazily so Piper-only users don't need it
+        _kokoro_pipeline = KPipeline(lang_code="a")  # 'a' = American English
+    return _kokoro_pipeline
+
+
+def synth_kokoro(chunks: list[str], voice: str, progress) -> tuple[np.ndarray, int]:
+    pipeline = get_kokoro()
+    parts = []
+    total = len(chunks)
+    for i, chunk in enumerate(chunks):
+        for _, _, audio in pipeline(chunk, voice=voice):
+            parts.append(np.asarray(audio, dtype=np.float32))
+        progress((i + 1) / total, desc=f"Kokoro: chunk {i + 1}/{total}")
+    if not parts:
+        raise gr.Error("No audio was generated. Is the text file empty?")
+    return np.concatenate(parts), KOKORO_SAMPLE_RATE
+
+
+# ----------------------------------------------------------------------
+# Engine: Piper
+# ----------------------------------------------------------------------
+def get_piper(model_path: str):
+    global _piper_voice, _piper_voice_path
+    if _piper_voice is None or _piper_voice_path != model_path:
+        from piper import PiperVoice
+        if not os.path.exists(model_path):
+            raise gr.Error(
+                f"Piper model not found at '{model_path}'. Download one with:\n"
+                "python -m piper.download_voices en_US-lessac-medium"
+            )
+        _piper_voice = PiperVoice.load(model_path)
+        _piper_voice_path = model_path
+    return _piper_voice
+
+
+def _piper_chunk_to_wav(voice, chunk: str, wav_path: str):
+    """Handle both Piper API generations (synthesize_wav vs synthesize)."""
+    with wave.open(wav_path, "wb") as wav_file:
+        if hasattr(voice, "synthesize_wav"):
+            voice.synthesize_wav(chunk, wav_file)
+        else:
+            voice.synthesize(chunk, wav_file)
+
+
+def synth_piper(chunks: list[str], model_path: str, progress) -> tuple[np.ndarray, int]:
+    voice = get_piper(model_path)
+    parts, sample_rate = [], None
+    total = len(chunks)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        for i, chunk in enumerate(chunks):
+            wav_path = os.path.join(tmpdir, f"part_{i}.wav")
+            _piper_chunk_to_wav(voice, chunk, wav_path)
+            audio, sr = sf.read(wav_path, dtype="float32")
+            sample_rate = sample_rate or sr
+            parts.append(audio)
+            progress((i + 1) / total, desc=f"Piper: chunk {i + 1}/{total}")
+    if not parts:
+        raise gr.Error("No audio was generated. Is the text file empty?")
+    return np.concatenate(parts), sample_rate
+
+
+# ----------------------------------------------------------------------
+# MP3 export
+# ----------------------------------------------------------------------
+def wav_to_mp3(audio: np.ndarray, sample_rate: int, out_basename: str) -> str:
+    out_dir = tempfile.mkdtemp(prefix="tts_out_")
+    wav_path = os.path.join(out_dir, f"{out_basename}.wav")
+    mp3_path = os.path.join(out_dir, f"{out_basename}.mp3")
+    sf.write(wav_path, audio, sample_rate)
+    try:
+        subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error", "-i", wav_path,
+             "-b:a", MP3_BITRATE, mp3_path],
+            check=True,
+        )
+    except FileNotFoundError:
+        raise gr.Error("ffmpeg not found. Install it (e.g. 'sudo apt-get install ffmpeg') and retry.")
+    except subprocess.CalledProcessError as e:
+        raise gr.Error(f"ffmpeg failed to encode MP3: {e}")
+    os.remove(wav_path)  # keep only the MP3
+    return mp3_path
+
+
+# ----------------------------------------------------------------------
+# Main conversion handler
+# ----------------------------------------------------------------------
+def convert(file, engine, kokoro_voice, piper_model_path, progress=gr.Progress()):
+    if file is None:
+        raise gr.Error("Upload a .txt file first.")
+    text = read_text_file(file.name)
+    if not text.strip():
+        raise gr.Error("The uploaded file is empty.")
+
+    chunks = chunk_text(text)
+    word_count = len(text.split())
+    progress(0, desc=f"{word_count:,} words → {len(chunks)} chunks. Generating…")
+
+    if engine.startswith("Kokoro"):
+        audio, sr = synth_kokoro(chunks, kokoro_voice, progress)
+    else:
+        audio, sr = synth_piper(chunks, piper_model_path, progress)
+
+    duration_min = len(audio) / sr / 60
+    base = os.path.splitext(os.path.basename(file.name))[0]
+    mp3_path = wav_to_mp3(audio, sr, base)
+
+    summary = (
+        f"Done. {word_count:,} words → {duration_min:.1f} minutes of audio "
+        f"({len(chunks)} chunks, {engine.split(' ')[0]})."
+    )
+    return mp3_path, summary
+
+
+# ----------------------------------------------------------------------
+# UI
+# ----------------------------------------------------------------------
+with gr.Blocks(title="Text → MP3 (open-source TTS)") as demo:
+    gr.Markdown("## Text file → MP3\nUpload a .txt file, pick an engine, get an MP3.")
+
+    with gr.Row():
+        file_in = gr.File(label="Upload text file (.txt)", file_types=[".txt"])
+        with gr.Column():
+            engine = gr.Dropdown(
+                choices=[
+                    "Kokoro (best quality, Apache 2.0)",
+                    "Piper (fastest on CPU, MIT)",
+                ],
+                value="Kokoro (best quality, Apache 2.0)",
+                label="TTS engine",
+            )
+            kokoro_voice = gr.Dropdown(
+                choices=KOKORO_VOICES, value="af_heart",
+                label="Kokoro voice (ignored when using Piper)",
+            )
+            piper_model_path = gr.Textbox(
+                value=PIPER_DEFAULT_MODEL,
+                label="Piper model path (.onnx, ignored when using Kokoro)",
+            )
+
+    go = gr.Button("Convert to MP3", variant="primary")
+    status = gr.Markdown()
+    audio_out = gr.Audio(label="Result (playable, downloadable)", type="filepath")
+
+    go.click(
+        fn=convert,
+        inputs=[file_in, engine, kokoro_voice, piper_model_path],
+        outputs=[audio_out, status],
+    )
+
+if __name__ == "__main__":
+    demo.launch()

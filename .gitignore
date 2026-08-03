@@ -1,0 +1,17 @@
+# Virtual environment
+tts-env/
+venv/
+.venv/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Downloaded TTS voice models (fetched via setup steps in README)
+*.onnx
+*.onnx.json
+
+# Generated audio
+*.mp3
+*.wav
