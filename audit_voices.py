@@ -8,12 +8,13 @@ Run in an env with: pip install resemblyzer
     python audit_voices.py
 """
 import os
+import sys
 import tempfile
 
 import numpy as np
 from resemblyzer import VoiceEncoder, preprocess_wav
 
-VOICES_DIR = "voices"
+VOICES_DIR = sys.argv[1] if len(sys.argv) > 1 else "voices"
 SAME_SPEAKER = 0.85   # >= this: almost certainly the same speaker
 VERY_SIMILAR = 0.75   # [VERY_SIMILAR, SAME_SPEAKER): worth a listen
 KOKORO_SENTENCE = "The quick brown fox jumps over the lazy dog near the riverbank."
