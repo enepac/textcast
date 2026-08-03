@@ -95,6 +95,9 @@ The `voices/` folder ships 12 CC0 Canadian-accented clips (`ca_female_1-6`,
 via `get_ca_voices.py`. Drop any `.wav`/`.mp3`/`.flac` into `voices/` and click
 **Rescan voices** in the UI to clone it with the Chatterbox engines.
 
+`audit_voices.py` checks the shipped voices for duplicate speakers via pairwise
+cosine similarity (`pip install resemblyzer`).
+
 ## Notes
 
 - Long inputs are split into sentence-safe chunks so progress can be reported
