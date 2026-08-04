@@ -1,0 +1,14 @@
+{
+  "clara":  { "country": "CA", "gender": "female" },
+  "sophie": { "country": "CA", "gender": "female" },
+  "hannah": { "country": "CA", "gender": "female" },
+  "grace":  { "country": "CA", "gender": "female" },
+  "zoe":    { "country": "CA", "gender": "female" },
+  "maya":   { "country": "CA", "gender": "female" },
+  "liam":   { "country": "CA", "gender": "male" },
+  "noah":   { "country": "CA", "gender": "male" },
+  "owen":   { "country": "CA", "gender": "male" },
+  "lucas":  { "country": "CA", "gender": "male" },
+  "ethan":  { "country": "CA", "gender": "male" },
+  "carter": { "country": "CA", "gender": "male" }
+}

@@ -14,6 +14,7 @@ Run:
 Then open http://127.0.0.1:7860 in your browser.
 """
 
+import json
 import os
 import re
 import subprocess
@@ -48,6 +49,7 @@ MAX_CHUNK_CHARS = 1500  # sentence-safe chunk size fed to the engine
 CHATTERBOX_MAX_CHUNK_CHARS = 300  # Chatterbox caps each generate() (~40s); keep chunks small
 MP3_BITRATE = "64k"     # plenty for speech; raise to 128k if you prefer
 VOICES_DIR = "voices"   # reference-audio clips for Chatterbox voice cloning
+VOICE_MANIFEST = os.path.join(VOICES_DIR, "voices.json")  # stem -> {country, gender} labels
 
 
 def preview_text(label: str) -> str:
@@ -68,10 +70,17 @@ def kokoro_id_from_label(label: str) -> str:
     raise gr.Error(f"Unknown Kokoro voice '{label}'.")
 
 
+def strip_voice_qualifier(label: str) -> str:
+    """Drop a trailing '(...)' qualifier from a voice label, recovering the bare
+    speaker name ('Heart (US female)' -> 'Heart', 'Clara (CA female)' -> 'Clara').
+    Labels without a qualifier come back unchanged."""
+    return re.sub(r"\s*\([^()]*\)\s*$", "", label).strip()
+
+
 def kokoro_display_name(label: str) -> str:
-    """Just the speaker name from a label ('Heart (US female)' -> 'Heart'), so the
-    spoken preview doesn't read the accent/gender parenthetical aloud."""
-    return label.split(" (")[0].strip()
+    """Just the speaker name from a Kokoro label, so the spoken preview doesn't
+    read the accent/gender parenthetical aloud."""
+    return strip_voice_qualifier(label)
 
 # Lazy-loaded singletons so models load once, not per request
 _kokoro_pipeline = None
@@ -84,22 +93,59 @@ _chatterbox_variant = None
 REFERENCE_VOICE_EXTS = (".wav", ".mp3", ".flac")
 
 
+def load_voice_manifest() -> dict:
+    """Read VOICE_MANIFEST ({stem: {"country": ..., "gender": ...}}), keyed by
+    lower-cased stem. A missing or unreadable/invalid file is not an error — the
+    voices just fall back to plain-stem labels — but bad JSON prints a warning so
+    a typo in the manifest doesn't fail silently."""
+    if not os.path.exists(VOICE_MANIFEST):
+        return {}
+    try:
+        with open(VOICE_MANIFEST, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (json.JSONDecodeError, OSError, UnicodeDecodeError) as e:
+        print(f"[Textcast] Ignoring '{VOICE_MANIFEST}': {e}")
+        return {}
+    if not isinstance(data, dict):
+        print(f"[Textcast] Ignoring '{VOICE_MANIFEST}': expected a JSON object of "
+              "stem -> {country, gender}.")
+        return {}
+    return {str(k).lower(): v for k, v in data.items() if isinstance(v, dict)}
+
+
+def reference_voice_label(stem: str, manifest: dict) -> str:
+    """Kokoro-style display label for a cloned voice: 'Clara (CA female)' when the
+    stem has a manifest entry, otherwise the plain Title-cased stem."""
+    entry = manifest.get(stem.lower(), {})
+    qualifier = " ".join(
+        str(entry[key]).strip()
+        for key in ("country", "gender")
+        if str(entry.get(key, "")).strip()
+    )
+    name = stem.title()
+    return f"{name} ({qualifier})" if qualifier else name
+
+
 def list_reference_voices() -> list[str]:
-    """Sorted display names for the clips in VOICES_DIR: Title-cased filename stems
-    with the extension dropped ('clara.wav' -> 'Clara'). Empty if the dir is absent."""
+    """Sorted display labels for the clips in VOICES_DIR, e.g. 'Clara (CA female)'.
+    Re-reads both the folder and the manifest on every call, so Rescan picks up new
+    files and manifest edits alike. Empty if the dir is absent."""
     if not os.path.isdir(VOICES_DIR):
         return []
+    manifest = load_voice_manifest()
     stems = {
-        os.path.splitext(f)[0].title()
+        os.path.splitext(f)[0]
         for f in os.listdir(VOICES_DIR)
         if f.lower().endswith(REFERENCE_VOICE_EXTS)
     }
-    return sorted(stems)
+    return sorted({reference_voice_label(s, manifest) for s in stems})
 
 
-def resolve_reference_voice(stem: str) -> str:
-    """Map a display stem back to a real file path under VOICES_DIR, matching the
-    filename stem case-insensitively across the supported extensions."""
+def resolve_reference_voice(label: str) -> str:
+    """Map a display label ('Clara (CA female)' or a bare 'Clara') back to a real
+    file path under VOICES_DIR, matching the filename stem case-insensitively
+    across the supported extensions."""
+    stem = strip_voice_qualifier(label)
     if not os.path.isdir(VOICES_DIR):
         raise gr.Error(f"The '{VOICES_DIR}/' folder does not exist yet.")
     wanted = stem.strip().lower()
@@ -176,7 +222,7 @@ def synth_kokoro(chunks: list[str], voice: str, progress) -> tuple[np.ndarray, i
     return np.concatenate(parts), KOKORO_SAMPLE_RATE
 
 
-def preview_voice(engine, kokoro_voice_label, ref_voice_stem, piper_model_path) -> tuple[int, np.ndarray]:
+def preview_voice(engine, kokoro_voice_label, ref_voice_label, piper_model_path) -> tuple[int, np.ndarray]:
     """Synthesize a short sample with the selected engine/voice for playback.
     Dispatches on the same engine-name prefixes convert() uses. Returns
     (sample_rate, audio) so gr.Audio can play it without an MP3 step."""
@@ -195,15 +241,15 @@ def preview_voice(engine, kokoro_voice_label, ref_voice_stem, piper_model_path) 
         return KOKORO_SAMPLE_RATE, np.concatenate(parts)
 
     if engine.startswith("Chatterbox"):
-        if not ref_voice_stem:
+        if not ref_voice_label:
             raise gr.Error(
                 "Select a cloned voice for Chatterbox. Drop a .wav/.mp3/.flac clip "
                 f"into the '{VOICES_DIR}/' folder, then click 'Rescan voices'."
             )
-        ref_path = resolve_reference_voice(ref_voice_stem)
+        ref_path = resolve_reference_voice(ref_voice_label)
         variant = "turbo" if engine.startswith("Chatterbox Turbo") else "standard"
         model = get_chatterbox(variant)
-        text = preview_text(ref_voice_stem)
+        text = preview_text(strip_voice_qualifier(ref_voice_label))
         wav = model.generate(text, audio_prompt_path=ref_path)
         audio = np.atleast_1d(wav.detach().to("cpu").squeeze().numpy().astype(np.float32))
         return model.sr, audio
@@ -281,14 +327,14 @@ def get_chatterbox(variant: str = "standard"):
     return _chatterbox_model
 
 
-def synth_chatterbox(chunks: list[str], ref_voice_stem: str, progress,
+def synth_chatterbox(chunks: list[str], ref_voice_label: str, progress,
                      variant: str = "standard") -> tuple[np.ndarray, int]:
-    if not ref_voice_stem:
+    if not ref_voice_label:
         raise gr.Error(
             "Select a cloned voice for Chatterbox. Drop a .wav/.mp3/.flac clip "
             f"into the '{VOICES_DIR}/' folder, then click 'Rescan voices'."
         )
-    ref_path = resolve_reference_voice(ref_voice_stem)
+    ref_path = resolve_reference_voice(ref_voice_label)
 
     model = get_chatterbox(variant)
     parts = []

@@ -93,20 +93,26 @@ conversion.
 The `voices/` folder ships 12 CC0 Canadian-accented clips extracted from
 [Mozilla Common Voice](https://commonvoice.mozilla.org/) via `get_ca_voices.py`:
 
-| Name | Gender | | Name | Gender |
-| --- | --- | --- | --- | --- |
-| Clara | female | | Liam | male |
-| Sophie | female | | Noah | male |
-| Hannah | female | | Owen | male |
-| Grace | female | | Lucas | male |
-| Zoe | female | | Ethan | male |
-| Maya | female | | Carter | male |
+| Name | Country | Gender | | Name | Country | Gender |
+| --- | --- | --- | --- | --- | --- | --- |
+| Clara | CA | female | | Liam | CA | male |
+| Sophie | CA | female | | Noah | CA | male |
+| Hannah | CA | female | | Owen | CA | male |
+| Grace | CA | female | | Lucas | CA | male |
+| Zoe | CA | female | | Ethan | CA | male |
+| Maya | CA | female | | Carter | CA | male |
 
-Each clip is from a unique speaker (deduplicated by Common Voice `client_id`,
-one clip per contributor) and the set is verified pairwise-distinct with
-`audit_voices.py` — all pairs score below the 0.75 Resemblyzer similarity
-threshold. Drop any `.wav`/`.mp3`/`.flac` into `voices/` and click
-**Rescan voices** in the UI to clone it with the Chatterbox engines.
+The country/gender shown in the **Cloned voice** dropdown (e.g. `Clara (CA
+female)`) comes from `voices/voices.json`. Each clip is from a unique speaker
+(deduplicated by Common Voice `client_id`, one clip per contributor) and the set
+is verified pairwise-distinct with `audit_voices.py` — all pairs score below the
+0.75 Resemblyzer similarity threshold. Drop any `.wav`/`.mp3`/`.flac` into
+`voices/` and click **Rescan voices** in the UI to clone it with the Chatterbox
+engines.
+
+To label a newly dropped-in voice, add an entry for its filename stem to
+`voices/voices.json` (e.g. `"emma": {"country": "CA", "gender": "female"}`) and
+click **Rescan voices**; unlisted voices simply show their bare name.
 
 `audit_voices.py` checks the shipped voices for duplicate speakers via pairwise
 cosine similarity (`pip install resemblyzer`).
