@@ -384,6 +384,19 @@ def unique_output_path(out_dir: str, basename: str, ext: str = ".mp3") -> str:
     return candidate
 
 
+def set_output_dir(selected: str | None):
+    """Fill the output-folder textbox from a FileExplorer pick. Selecting a file
+    yields its parent folder, so a stray click on a file still gives a usable
+    destination; an empty selection leaves whatever is typed there alone. The
+    textbox stays authoritative — this only types into it for you."""
+    if not selected:
+        return gr.update()
+    path = os.path.abspath(os.path.expanduser(selected))
+    if os.path.isfile(path):
+        path = os.path.dirname(path)
+    return gr.update(value=path)
+
+
 def wav_to_mp3(audio: np.ndarray, sample_rate: int, out_basename: str,
                out_dir: str | None = None) -> str:
     """Encode audio to MP3. With out_dir, the MP3 lands there under a
@@ -533,8 +546,21 @@ with gr.Blocks(title="Text → MP3 (open-source TTS)") as demo:
         label="Output folder (MP3s are saved here)",
         placeholder=DEFAULT_OUTPUT_DIR,
         info="Relative to the app folder, or an absolute path like "
-             "/home/you/audiobooks or ~/audiobooks. Created if missing; "
-             "existing files are never overwritten.",
+             "/home/you/audiobooks or ~/audiobooks. Use Browse below to fill "
+             "this in, or type a folder that does not exist yet — it is created "
+             "if missing. Existing files are never overwritten.",
+    )
+
+    with gr.Accordion("Browse for a folder", open=False):
+        output_dir_browser = gr.FileExplorer(
+            glob="*", file_count="single", root_dir="/",
+            label="Pick an existing folder", height=300,
+        )
+
+    output_dir_browser.change(
+        fn=set_output_dir,
+        inputs=[output_dir_browser],
+        outputs=[output_dir],
     )
 
     go = gr.Button("Convert to MP3", variant="primary")

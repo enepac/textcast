@@ -80,7 +80,10 @@ The **Output folder** field controls where the MP3s are kept. It defaults to
 `output/` (relative to the app folder) and also accepts an absolute path such as
 `/home/you/audiobooks` or `~/audiobooks`. The folder is created if it doesn't
 exist, and the path is checked before conversion starts, so a bad destination
-fails immediately instead of after synthesis. Existing files are never
+fails immediately instead of after synthesis. The **Browse for a folder** panel
+underneath opens a file explorer for picking an *existing* folder, which fills
+the field for you; typing a path by hand still works and is the way to send
+audio to a folder that doesn't exist yet. Existing files are never
 overwritten — a second conversion of `chapter.txt` is saved as
 `chapter (1).mp3`. The converted files also remain downloadable from the UI.
 
