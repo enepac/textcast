@@ -1,0 +1,33 @@
+# Textcast — current state (as of 2026-08-03)
+
+## What it is
+Gradio web app converting one or more .txt files to MP3. Batch uploads, per-file and batch speed metrics (elapsed, RTF, words/min), engine-aware voice preview that announces the selected voice by name, ffmpeg MP3 export (64k). Runs at http://127.0.0.1:7860 via `python app.py` (WSL, venv tts-env).
+
+## Engines and benchmarks (chapter-00.txt, 488 words; RTX 3050 laptop / typical CPU)
+- Piper (CPU, en_US-lessac-medium.onnx): 14.6x real-time. Bulk workhorse.
+- Chatterbox Turbo (GPU, warm): 1.4x. Default cloning engine.
+- Kokoro (GPU): 2.2x cold (includes download/warm-up); warm RTF unmeasured.
+- Chatterbox standard (GPU): 0.4x. Highest cloning quality, slow.
+Chatterbox engines use 300-char chunks (CHATTERBOX_MAX_CHUNK_CHARS) — larger chunks hit the 1000-step sampling cap and truncate audio. Other engines: 1500-char chunks.
+
+## Voices
+- Kokoro built-ins with human labels: Heart, Bella, Nicole (US female), Adam, Michael (US male), Emma (UK female), George (UK male). Known: Heart<->Bella embedding similarity 0.851 (near-twins to the ear; trim one from the label map if it bothers).
+- Cloned reference voices in voices/ (CC0, Mozilla Common Voice, Canadian accent), labels from voices/voices.json manifest: Clara, Sophie, Hannah, Grace, Zoe, Maya (CA female); Liam, Noah, Owen, Lucas, Ethan, Carter (CA male). One clip per client_id; audited pairwise-distinct, max similarity 0.72. Drop any wav/mp3/flac into voices/ + one manifest line + Rescan to add a voice.
+
+## Repo contents
+app.py (whole app), requirements.txt, README.md (setup, GPU notes, engine table, voice table), get_ca_voices.py (Common Voice miner: accent filter, client_id dedup, gender-balanced buckets; runs in a scratch venv with datasets==2.21.0 against fsicoli/common_voice_17_0 + trust_remote_code — modern datasets cannot load CV), audit_voices.py (Resemblyzer pairwise similarity, optional target-dir arg, Kokoro af_heart/af_bella check), voices/ (12 wavs + voices.json + .gitkeep), .gitignore (envs, candidates/, *.onnx; ca wavs and voices.json force-tracked).
+
+## Environment gotchas (history)
+- Torch: driver 560.94 = CUDA <= 12.6. Default pip torch (cu13) fails; chatterbox-tts installed torch 2.6.0+cu124 (works). Any reinstall must stay cu12x.
+- Heavy pip installs churned gradio/transformers/numpy twice; regression-check after installs.
+- espeak-ng (Kokoro phonemizer) and ffmpeg are apt dependencies. Piper voice via `python -m piper.download_voices en_US-lessac-medium`.
+- Chatterbox outputs are watermarked (PerthNet). Harmless warnings at startup: LoRACompatibleLinear deprecation, sdp_kernel deprecation, "Reference mel length" per chunk, onnxruntime GPU-discovery (Piper, benign in WSL).
+
+## Parked optional threads
+1. Warm-up pass before timing so first-run metrics are honest; measure Kokoro's warm RTF to complete the README table.
+2. Kokoro dropdown curation (drop Heart or Bella).
+3. Parallel Piper workers for faster bulk conversion.
+4. Layout regroup: engine controls are interleaved (preview button sits under the Kokoro dropdown; labels imply per-engine ownership).
+
+## Maintenance
+This file is canonical in the repo. A copy is deployed to the Textcast Claude project's knowledge; re-upload there whenever this file changes.
