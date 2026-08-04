@@ -96,7 +96,14 @@ shown). Windows-style paths are accepted in the textbox too —
 
 **Create this folder** next to the field creates the folder right away and
 reports the absolute path (or what went wrong). It's optional: a typed folder is
-still created automatically when you convert. Existing files are never
+still created automatically when you convert.
+
+MP3s can be saved anywhere under the browsable roots. Gradio only serves files
+from its own sandbox, so `app.py` passes those roots to
+`demo.launch(allowed_paths=...)` — otherwise a file written outside the working
+directory converts fine but fails with `InvalidPathError` when the UI tries to
+offer it for download. `allowed_paths` is read once at launch, so saving into a
+folder outside those roots means adding it there (and restarting). Existing files are never
 overwritten — a second conversion of `chapter.txt` is saved as
 `chapter (1).mp3`. The converted files also remain downloadable from the UI.
 

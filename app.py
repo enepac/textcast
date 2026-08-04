@@ -391,6 +391,25 @@ def windows_to_wsl_path(path: str) -> str:
     return f"/mnt/{drive.lower()}/{tail}".rstrip("/")
 
 
+# Every folder we have actually written MP3s into. Gradio refuses to serve a file
+# from outside its sandbox, so these are the directories the UI needs access to.
+_served_dirs = {os.path.abspath(DEFAULT_OUTPUT_DIR)}
+
+
+def allowed_serve_paths() -> list[str]:
+    """Roots Gradio may serve converted files from. `allowed_paths` is read once,
+    at launch, so every folder the user could later pick has to be listed up
+    front — the whole browsable tree plus the default output dir. Existing
+    directories only, de-duplicated, since Gradio resolves them at startup."""
+    paths, seen = [], set()
+    for candidate in [*sorted(_served_dirs), EFFECTIVE_BROWSE_ROOT, BROWSE_ROOT]:
+        resolved = os.path.abspath(os.path.expanduser(candidate))
+        if resolved not in seen and os.path.isdir(resolved):
+            seen.add(resolved)
+            paths.append(resolved)
+    return paths
+
+
 def prepare_output_dir(path: str) -> str:
     """Resolve (and create) the folder converted MP3s are saved into.
 
@@ -410,6 +429,7 @@ def prepare_output_dir(path: str) -> str:
         raise gr.Error(f"Could not create the output folder '{resolved}': {e}")
     if not os.access(resolved, os.W_OK):
         raise gr.Error(f"The output folder '{resolved}' is not writable.")
+    _served_dirs.add(resolved)
     return resolved
 
 
@@ -608,17 +628,18 @@ with gr.Blocks(title="Text → MP3 (open-source TTS)") as demo:
         )
         create_dir_btn = gr.Button("Create this folder", size="sm", scale=1)
 
+    if QUICK_JUMP_FOLDERS:
+        with gr.Row():
+            for _name, _path in QUICK_JUMP_FOLDERS:
+                gr.Button(_name, size="sm").click(
+                    fn=lambda p=_path: p,
+                    inputs=None,
+                    outputs=[output_dir],
+                )
+
     output_dir_status = gr.Markdown()
 
     with gr.Accordion(BROWSE_LABEL, open=False):
-        if QUICK_JUMP_FOLDERS:
-            with gr.Row():
-                for _name, _path in QUICK_JUMP_FOLDERS:
-                    gr.Button(_name, size="sm").click(
-                        fn=lambda p=_path: p,
-                        inputs=None,
-                        outputs=[output_dir],
-                    )
         output_dir_browser = gr.FileExplorer(
             glob="*", file_count="single", root_dir=EFFECTIVE_BROWSE_ROOT,
             label="Pick an existing folder", height=300,
@@ -659,4 +680,9 @@ with gr.Blocks(title="Text → MP3 (open-source TTS)") as demo:
     )
 
 if __name__ == "__main__":
-    demo.launch()
+    # Gradio only serves files from the working directory, its temp dir, or
+    # allowed_paths — and converted MP3s land wherever the user pointed the
+    # output folder. Without this the conversion succeeds but handing the file
+    # back to gr.Files raises InvalidPathError. allowed_paths is read once here,
+    # so the browsable roots have to be declared up front.
+    demo.launch(allowed_paths=allowed_serve_paths())
