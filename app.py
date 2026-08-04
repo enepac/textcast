@@ -30,6 +30,19 @@ import gradio as gr
 # ----------------------------------------------------------------------
 KOKORO_SAMPLE_RATE = 24000
 KOKORO_VOICES = ["af_heart", "af_bella", "af_nicole", "am_adam", "am_michael", "bf_emma", "bm_george"]
+# Human-readable dropdown labels: the speaker name encoded in the id, plus accent/gender.
+KOKORO_VOICE_LABELS = {
+    "af_heart": "Heart (US female)",
+    "af_bella": "Bella (US female)",
+    "af_nicole": "Nicole (US female)",
+    "am_adam": "Adam (US male)",
+    "am_michael": "Michael (US male)",
+    "bf_emma": "Emma (UK female)",
+    "bm_george": "George (UK male)",
+}
+KOKORO_LABEL_TO_ID = {label: voice_id for voice_id, label in KOKORO_VOICE_LABELS.items()}
+KOKORO_VOICE_CHOICES = [KOKORO_VOICE_LABELS[v] for v in KOKORO_VOICES]
+KOKORO_DEFAULT_LABEL = KOKORO_VOICE_LABELS["af_heart"]
 PIPER_DEFAULT_MODEL = "en_US-lessac-medium.onnx"  # path to the downloaded .onnx voice
 MAX_CHUNK_CHARS = 1500  # sentence-safe chunk size fed to the engine
 CHATTERBOX_MAX_CHUNK_CHARS = 300  # Chatterbox caps each generate() (~40s); keep chunks small
@@ -44,6 +57,22 @@ def preview_text(label: str) -> str:
     spoken = os.path.splitext(label)[0].replace("_", " ").replace("-", " ")
     return f"You are listening to {spoken}. This is a voice preview for Textcast."
 
+
+def kokoro_id_from_label(label: str) -> str:
+    """Map a dropdown label ('Heart (US female)') to the engine voice id ('af_heart').
+    Accepts a raw id too, so older saved selections keep working."""
+    if label in KOKORO_LABEL_TO_ID:
+        return KOKORO_LABEL_TO_ID[label]
+    if label in KOKORO_VOICE_LABELS:
+        return label
+    raise gr.Error(f"Unknown Kokoro voice '{label}'.")
+
+
+def kokoro_display_name(label: str) -> str:
+    """Just the speaker name from a label ('Heart (US female)' -> 'Heart'), so the
+    spoken preview doesn't read the accent/gender parenthetical aloud."""
+    return label.split(" (")[0].strip()
+
 # Lazy-loaded singletons so models load once, not per request
 _kokoro_pipeline = None
 _piper_voice = None
@@ -52,12 +81,42 @@ _chatterbox_model = None
 _chatterbox_variant = None
 
 
+REFERENCE_VOICE_EXTS = (".wav", ".mp3", ".flac")
+
+
 def list_reference_voices() -> list[str]:
-    """Sorted reference-audio filenames in VOICES_DIR (empty if the dir is absent)."""
+    """Sorted display names for the clips in VOICES_DIR: Title-cased filename stems
+    with the extension dropped ('clara.wav' -> 'Clara'). Empty if the dir is absent."""
     if not os.path.isdir(VOICES_DIR):
         return []
-    exts = (".wav", ".mp3", ".flac")
-    return sorted(f for f in os.listdir(VOICES_DIR) if f.lower().endswith(exts))
+    stems = {
+        os.path.splitext(f)[0].title()
+        for f in os.listdir(VOICES_DIR)
+        if f.lower().endswith(REFERENCE_VOICE_EXTS)
+    }
+    return sorted(stems)
+
+
+def resolve_reference_voice(stem: str) -> str:
+    """Map a display stem back to a real file path under VOICES_DIR, matching the
+    filename stem case-insensitively across the supported extensions."""
+    if not os.path.isdir(VOICES_DIR):
+        raise gr.Error(f"The '{VOICES_DIR}/' folder does not exist yet.")
+    wanted = stem.strip().lower()
+    matches = sorted(
+        f for f in os.listdir(VOICES_DIR)
+        if f.lower().endswith(REFERENCE_VOICE_EXTS)
+        and os.path.splitext(f)[0].lower() == wanted
+    )
+    if not matches:
+        raise gr.Error(
+            f"No audio file for voice '{stem}' in '{VOICES_DIR}/'. Add a "
+            f"{stem.lower()}.wav/.mp3/.flac clip, then click 'Rescan voices'."
+        )
+    if len(matches) > 1:
+        print(f"[Textcast] Multiple files named '{stem}' in {VOICES_DIR}/: "
+              f"{', '.join(matches)} — using {matches[0]}.")
+    return os.path.join(VOICES_DIR, matches[0])
 
 
 # ----------------------------------------------------------------------
@@ -117,7 +176,7 @@ def synth_kokoro(chunks: list[str], voice: str, progress) -> tuple[np.ndarray, i
     return np.concatenate(parts), KOKORO_SAMPLE_RATE
 
 
-def preview_voice(engine, kokoro_voice, ref_voice_filename, piper_model_path) -> tuple[int, np.ndarray]:
+def preview_voice(engine, kokoro_voice_label, ref_voice_stem, piper_model_path) -> tuple[int, np.ndarray]:
     """Synthesize a short sample with the selected engine/voice for playback.
     Dispatches on the same engine-name prefixes convert() uses. Returns
     (sample_rate, audio) so gr.Audio can play it without an MP3 step."""
@@ -125,27 +184,26 @@ def preview_voice(engine, kokoro_voice, ref_voice_filename, piper_model_path) ->
         return None
 
     if engine.startswith("Kokoro"):
-        text = preview_text(kokoro_voice)
+        voice_id = kokoro_id_from_label(kokoro_voice_label)
+        text = preview_text(kokoro_display_name(kokoro_voice_label))
         pipeline = get_kokoro()
         parts = []
-        for _, _, audio in pipeline(text, voice=kokoro_voice):
+        for _, _, audio in pipeline(text, voice=voice_id):
             parts.append(np.asarray(audio, dtype=np.float32))
         if not parts:
-            raise gr.Error(f"Could not generate a preview for voice '{kokoro_voice}'.")
+            raise gr.Error(f"Could not generate a preview for voice '{kokoro_voice_label}'.")
         return KOKORO_SAMPLE_RATE, np.concatenate(parts)
 
     if engine.startswith("Chatterbox"):
-        if not ref_voice_filename:
+        if not ref_voice_stem:
             raise gr.Error(
-                "Select a reference voice for Chatterbox. Drop a .wav/.mp3/.flac clip "
+                "Select a cloned voice for Chatterbox. Drop a .wav/.mp3/.flac clip "
                 f"into the '{VOICES_DIR}/' folder, then click 'Rescan voices'."
             )
-        ref_path = os.path.join(VOICES_DIR, ref_voice_filename)
-        if not os.path.exists(ref_path):
-            raise gr.Error(f"Reference voice not found at '{ref_path}'.")
+        ref_path = resolve_reference_voice(ref_voice_stem)
         variant = "turbo" if engine.startswith("Chatterbox Turbo") else "standard"
         model = get_chatterbox(variant)
-        text = preview_text(ref_voice_filename)
+        text = preview_text(ref_voice_stem)
         wav = model.generate(text, audio_prompt_path=ref_path)
         audio = np.atleast_1d(wav.detach().to("cpu").squeeze().numpy().astype(np.float32))
         return model.sr, audio
@@ -223,16 +281,14 @@ def get_chatterbox(variant: str = "standard"):
     return _chatterbox_model
 
 
-def synth_chatterbox(chunks: list[str], ref_voice_filename: str, progress,
+def synth_chatterbox(chunks: list[str], ref_voice_stem: str, progress,
                      variant: str = "standard") -> tuple[np.ndarray, int]:
-    if not ref_voice_filename:
+    if not ref_voice_stem:
         raise gr.Error(
-            "Select a reference voice for Chatterbox. Drop a .wav/.mp3/.flac clip "
+            "Select a cloned voice for Chatterbox. Drop a .wav/.mp3/.flac clip "
             f"into the '{VOICES_DIR}/' folder, then click 'Rescan voices'."
         )
-    ref_path = os.path.join(VOICES_DIR, ref_voice_filename)
-    if not os.path.exists(ref_path):
-        raise gr.Error(f"Reference voice not found at '{ref_path}'.")
+    ref_path = resolve_reference_voice(ref_voice_stem)
 
     model = get_chatterbox(variant)
     parts = []
@@ -272,9 +328,11 @@ def wav_to_mp3(audio: np.ndarray, sample_rate: int, out_basename: str) -> str:
 # ----------------------------------------------------------------------
 # Main conversion handler
 # ----------------------------------------------------------------------
-def convert(files, engine, kokoro_voice, piper_model_path, chatterbox_voice, progress=gr.Progress()):
+def convert(files, engine, kokoro_voice_label, piper_model_path, chatterbox_voice, progress=gr.Progress()):
     if not files:
         raise gr.Error("Upload at least one .txt file first.")
+
+    kokoro_voice = kokoro_id_from_label(kokoro_voice_label) if engine.startswith("Kokoro") else None
 
     total_files = len(files)
     mp3_paths = []
@@ -364,8 +422,8 @@ with gr.Blocks(title="Text → MP3 (open-source TTS)") as demo:
                 label="TTS engine",
             )
             kokoro_voice = gr.Dropdown(
-                choices=KOKORO_VOICES, value="af_heart",
-                label="Kokoro voice",
+                choices=KOKORO_VOICE_CHOICES, value=KOKORO_DEFAULT_LABEL,
+                label="Kokoro voice (built-in speakers)",
             )
             preview_btn = gr.Button("Preview selected voice", size="sm")
             preview_audio = gr.Audio(label="Voice preview")
@@ -375,7 +433,7 @@ with gr.Blocks(title="Text → MP3 (open-source TTS)") as demo:
             )
             chatterbox_voice = gr.Dropdown(
                 choices=list_reference_voices(),
-                label="Reference voice (Chatterbox only)",
+                label="Cloned voice (Chatterbox engines)",
             )
             rescan_btn = gr.Button("Rescan voices", size="sm")
 
