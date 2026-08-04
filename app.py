@@ -49,6 +49,11 @@ MAX_CHUNK_CHARS = 1500  # sentence-safe chunk size fed to the engine
 CHATTERBOX_MAX_CHUNK_CHARS = 300  # Chatterbox caps each generate() (~40s); keep chunks small
 MP3_BITRATE = "64k"     # plenty for speech; raise to 128k if you prefer
 DEFAULT_OUTPUT_DIR = "output"  # where converted MP3s are kept (overridable in the UI)
+BROWSE_ROOT = "/mnt/c/Users/suberu"  # Windows user profile as seen from WSL
+# Resolved once at startup: off WSL (or if that profile is missing) the folder
+# browser falls back to the home directory instead of failing to build.
+EFFECTIVE_BROWSE_ROOT = BROWSE_ROOT if os.path.isdir(BROWSE_ROOT) else os.path.expanduser("~")
+BROWSING_WINDOWS_PROFILE = EFFECTIVE_BROWSE_ROOT == BROWSE_ROOT
 VOICES_DIR = "voices"   # reference-audio clips for Chatterbox voice cloning
 VOICE_MANIFEST = os.path.join(VOICES_DIR, "voices.json")  # stem -> {country, gender} labels
 
@@ -353,14 +358,31 @@ def synth_chatterbox(chunks: list[str], ref_voice_label: str, progress,
 # ----------------------------------------------------------------------
 # MP3 export
 # ----------------------------------------------------------------------
+_WINDOWS_DRIVE_RE = re.compile(r"^([A-Za-z]):([\\/].*)?$")
+
+
+def windows_to_wsl_path(path: str) -> str:
+    """Translate a Windows path to its WSL mount: 'C:\\Users\\me\\Music' or
+    'C:/Users/me/Music' -> '/mnt/c/Users/me/Music'. POSIX paths pass through
+    untouched, so pasting a path out of Explorer works as well as typing one."""
+    match = _WINDOWS_DRIVE_RE.match(path)
+    if not match:
+        return path
+    drive, rest = match.groups()
+    tail = (rest or "").replace("\\", "/").lstrip("/")
+    return f"/mnt/{drive.lower()}/{tail}".rstrip("/")
+
+
 def prepare_output_dir(path: str) -> str:
     """Resolve (and create) the folder converted MP3s are saved into.
 
-    Blank input falls back to DEFAULT_OUTPUT_DIR, '~' is expanded, and the result
-    is absolute. Raises a readable gr.Error naming the path when the folder can't
-    be created or isn't a writable directory — call this before synthesizing so a
-    bad path fails immediately rather than after minutes of generation."""
+    Blank input falls back to DEFAULT_OUTPUT_DIR, a Windows drive path is mapped
+    onto its /mnt mount, '~' is expanded, and the result is absolute. Raises a
+    readable gr.Error naming the path when the folder can't be created or isn't a
+    writable directory — call this before synthesizing so a bad path fails
+    immediately rather than after minutes of generation."""
     raw = (path or "").strip() or DEFAULT_OUTPUT_DIR
+    raw = windows_to_wsl_path(raw)
     resolved = os.path.abspath(os.path.expanduser(raw))
     if os.path.exists(resolved) and not os.path.isdir(resolved):
         raise gr.Error(f"Output folder '{resolved}' already exists and is not a folder.")
@@ -546,14 +568,19 @@ with gr.Blocks(title="Text → MP3 (open-source TTS)") as demo:
         label="Output folder (MP3s are saved here)",
         placeholder=DEFAULT_OUTPUT_DIR,
         info="Relative to the app folder, or an absolute path like "
-             "/home/you/audiobooks or ~/audiobooks. Use Browse below to fill "
+             "/home/you/audiobooks or ~/audiobooks. A Windows path such as "
+             "C:\\Users\\suberu\\Music works too. Use Browse below to fill "
              "this in, or type a folder that does not exist yet — it is created "
              "if missing. Existing files are never overwritten.",
     )
 
-    with gr.Accordion("Browse for a folder", open=False):
+    with gr.Accordion(
+        "Browse for a folder (Windows: C:\\Users\\suberu)"
+        if BROWSING_WINDOWS_PROFILE else "Browse for a folder",
+        open=False,
+    ):
         output_dir_browser = gr.FileExplorer(
-            glob="*", file_count="single", root_dir="/",
+            glob="*", file_count="single", root_dir=EFFECTIVE_BROWSE_ROOT,
             label="Pick an existing folder", height=300,
         )
 
