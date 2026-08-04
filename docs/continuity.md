@@ -30,3 +30,4 @@ Every new chat inside the Textcast project starts with: the project instructions
 - Voices ship only through the audit gate (client_id-unique, all pairs < 0.75).
 - Benchmarks from warm runs, reported as RTF with hardware named.
 - Repo edits via Claude Code handoffs with exact anchors; abort on mismatch.
+- Governing docs stay current without being asked: when a change makes textcast-state.md, build-tracker.md, build-guide.md, flight-recorder.md, or continuity.md stale, its update ships in the same turn as the change (documentation-currency gate, docs/build-tracker.md). Code committed without its doc update is incomplete.
