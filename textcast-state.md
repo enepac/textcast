@@ -1,7 +1,7 @@
 # Textcast — current state (as of 2026-08-03)
 
 ## What it is
-Gradio web app converting one or more .txt files to MP3. Batch uploads, per-file and batch speed metrics (elapsed, RTF, words/min), engine-aware voice preview that announces the selected voice by name, ffmpeg MP3 export (64k). Runs at http://127.0.0.1:7860 via `python app.py` (WSL, venv tts-env).
+Gradio web app converting one or more .txt files to MP3. Batch uploads, per-file and batch speed metrics (elapsed, RTF, words/min), engine-aware voice preview that announces the selected voice by name, ffmpeg MP3 export (64k). Converted MP3s are saved to a user-specified output folder (default `output/`, absolute paths allowed) that is validated and created before any synthesis starts; filenames are collision-safe ("chapter (1).mp3"), so a re-run never overwrites earlier audio. Runs at http://127.0.0.1:7860 via `python app.py` (WSL, venv tts-env).
 
 ## Engines and benchmarks (chapter-00.txt, 488 words; RTX 3050 laptop / typical CPU)
 - Piper (CPU, en_US-lessac-medium.onnx): 14.6x real-time. Bulk workhorse.

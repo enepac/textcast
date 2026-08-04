@@ -74,6 +74,16 @@ python app.py
 Then open http://127.0.0.1:7860 in your browser, upload a `.txt` file, choose an
 engine and voice, and click **Convert to MP3**.
 
+### Output folder
+
+The **Output folder** field controls where the MP3s are kept. It defaults to
+`output/` (relative to the app folder) and also accepts an absolute path such as
+`/home/you/audiobooks` or `~/audiobooks`. The folder is created if it doesn't
+exist, and the path is checked before conversion starts, so a bad destination
+fails immediately instead of after synthesis. Existing files are never
+overwritten — a second conversion of `chapter.txt` is saved as
+`chapter (1).mp3`. The converted files also remain downloadable from the UI.
+
 ## Engines
 
 | Engine | Speed (RTF) | Hardware | Best for |

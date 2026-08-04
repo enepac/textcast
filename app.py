@@ -48,6 +48,7 @@ PIPER_DEFAULT_MODEL = "en_US-lessac-medium.onnx"  # path to the downloaded .onnx
 MAX_CHUNK_CHARS = 1500  # sentence-safe chunk size fed to the engine
 CHATTERBOX_MAX_CHUNK_CHARS = 300  # Chatterbox caps each generate() (~40s); keep chunks small
 MP3_BITRATE = "64k"     # plenty for speech; raise to 128k if you prefer
+DEFAULT_OUTPUT_DIR = "output"  # where converted MP3s are kept (overridable in the UI)
 VOICES_DIR = "voices"   # reference-audio clips for Chatterbox voice cloning
 VOICE_MANIFEST = os.path.join(VOICES_DIR, "voices.json")  # stem -> {country, gender} labels
 
@@ -352,10 +353,46 @@ def synth_chatterbox(chunks: list[str], ref_voice_label: str, progress,
 # ----------------------------------------------------------------------
 # MP3 export
 # ----------------------------------------------------------------------
-def wav_to_mp3(audio: np.ndarray, sample_rate: int, out_basename: str) -> str:
-    out_dir = tempfile.mkdtemp(prefix="tts_out_")
-    wav_path = os.path.join(out_dir, f"{out_basename}.wav")
-    mp3_path = os.path.join(out_dir, f"{out_basename}.mp3")
+def prepare_output_dir(path: str) -> str:
+    """Resolve (and create) the folder converted MP3s are saved into.
+
+    Blank input falls back to DEFAULT_OUTPUT_DIR, '~' is expanded, and the result
+    is absolute. Raises a readable gr.Error naming the path when the folder can't
+    be created or isn't a writable directory — call this before synthesizing so a
+    bad path fails immediately rather than after minutes of generation."""
+    raw = (path or "").strip() or DEFAULT_OUTPUT_DIR
+    resolved = os.path.abspath(os.path.expanduser(raw))
+    if os.path.exists(resolved) and not os.path.isdir(resolved):
+        raise gr.Error(f"Output folder '{resolved}' already exists and is not a folder.")
+    try:
+        os.makedirs(resolved, exist_ok=True)
+    except OSError as e:
+        raise gr.Error(f"Could not create the output folder '{resolved}': {e}")
+    if not os.access(resolved, os.W_OK):
+        raise gr.Error(f"The output folder '{resolved}' is not writable.")
+    return resolved
+
+
+def unique_output_path(out_dir: str, basename: str, ext: str = ".mp3") -> str:
+    """A path in out_dir that no file occupies yet: 'chapter.mp3', then
+    'chapter (1).mp3', 'chapter (2).mp3', … so a re-run never overwrites."""
+    candidate = os.path.join(out_dir, f"{basename}{ext}")
+    counter = 1
+    while os.path.exists(candidate):
+        candidate = os.path.join(out_dir, f"{basename} ({counter}){ext}")
+        counter += 1
+    return candidate
+
+
+def wav_to_mp3(audio: np.ndarray, sample_rate: int, out_basename: str,
+               out_dir: str | None = None) -> str:
+    """Encode audio to MP3. With out_dir, the MP3 lands there under a
+    non-colliding name; without it, it stays in a temp dir (the old behavior).
+    The intermediate wav is always temporary and deleted either way."""
+    tmp_dir = tempfile.mkdtemp(prefix="tts_out_")
+    wav_path = os.path.join(tmp_dir, f"{out_basename}.wav")
+    mp3_path = (unique_output_path(out_dir, out_basename) if out_dir
+                else os.path.join(tmp_dir, f"{out_basename}.mp3"))
     sf.write(wav_path, audio, sample_rate)
     try:
         subprocess.run(
@@ -368,15 +405,22 @@ def wav_to_mp3(audio: np.ndarray, sample_rate: int, out_basename: str) -> str:
     except subprocess.CalledProcessError as e:
         raise gr.Error(f"ffmpeg failed to encode MP3: {e}")
     os.remove(wav_path)  # keep only the MP3
+    if out_dir:
+        os.rmdir(tmp_dir)  # the wav was its only occupant
     return mp3_path
 
 
 # ----------------------------------------------------------------------
 # Main conversion handler
 # ----------------------------------------------------------------------
-def convert(files, engine, kokoro_voice_label, piper_model_path, chatterbox_voice, progress=gr.Progress()):
+def convert(files, engine, kokoro_voice_label, piper_model_path, chatterbox_voice,
+            output_dir, progress=gr.Progress()):
     if not files:
         raise gr.Error("Upload at least one .txt file first.")
+
+    # Validate the destination up front: a bad path should fail now, not after
+    # the whole batch has been synthesized.
+    out_dir = prepare_output_dir(output_dir)
 
     kokoro_voice = kokoro_id_from_label(kokoro_voice_label) if engine.startswith("Kokoro") else None
 
@@ -420,7 +464,7 @@ def convert(files, engine, kokoro_voice_label, piper_model_path, chatterbox_voic
 
         duration_min = len(audio) / sr / 60
         base = os.path.splitext(name)[0]
-        mp3_path = wav_to_mp3(audio, sr, base)
+        mp3_path = wav_to_mp3(audio, sr, base, out_dir)
         elapsed = time.perf_counter() - t_start
         rtf = (duration_min * 60) / elapsed if elapsed > 0 else 0
 
@@ -443,6 +487,7 @@ def convert(files, engine, kokoro_voice_label, piper_model_path, chatterbox_voic
         + "\n".join(lines)
         + f"\n\n**Batch total:** {tot_words:,} words → {tot_min:.1f} min audio · "
           f"{tot_elapsed:.1f}s processing · {overall_rtf:.1f}x real-time"
+        + f"\n\n**Saved to:** {out_dir}"
     )
     return mp3_paths, summary
 
@@ -483,13 +528,22 @@ with gr.Blocks(title="Text → MP3 (open-source TTS)") as demo:
             )
             rescan_btn = gr.Button("Rescan voices", size="sm")
 
+    output_dir = gr.Textbox(
+        value=DEFAULT_OUTPUT_DIR,
+        label="Output folder (MP3s are saved here)",
+        placeholder=DEFAULT_OUTPUT_DIR,
+        info="Relative to the app folder, or an absolute path like "
+             "/home/you/audiobooks or ~/audiobooks. Created if missing; "
+             "existing files are never overwritten.",
+    )
+
     go = gr.Button("Convert to MP3", variant="primary")
     status = gr.Markdown()
     files_out = gr.Files(label="Converted MP3s")
 
     go.click(
         fn=convert,
-        inputs=[file_in, engine, kokoro_voice, piper_model_path, chatterbox_voice],
+        inputs=[file_in, engine, kokoro_voice, piper_model_path, chatterbox_voice, output_dir],
         outputs=[files_out, status],
     )
 

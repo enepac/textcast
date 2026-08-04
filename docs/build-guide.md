@@ -22,7 +22,7 @@ GPU: check `python -c "import torch; print(torch.cuda.is_available())"` from ins
 Layered bottom-up:
 1. Text handling: read_text_file, chunk_text (paragraph split, then sentence split, greedy pack to max_chars).
 2. Engines, one synth_* function each returning (audio_float32, sample_rate), all lazy-loaded singletons so models load once: Kokoro (KPipeline, device auto-detect), Piper (PiperVoice.load; synthesize_wav/synthesize compat shim), Chatterbox standard/turbo (shared loader keyed by variant, cache-evicting so 6 GB VRAM never holds both).
-3. MP3 export: soundfile wav then ffmpeg -b:a 64k, wav deleted.
+3. MP3 export: soundfile wav then ffmpeg -b:a 64k, wav deleted. The MP3 is written to the user's output folder (prepare_output_dir resolves ~, makes it absolute, creates it, and rejects unwritable/non-directory paths with a named gr.Error — called once before the loop so a bad path fails before synthesis), under a collision-safe name from unique_output_path ("chapter.mp3", then "chapter (1).mp3"); the wav intermediate stays in a temp dir and is deleted.
 4. convert(): per-file loop over uploads; per-file progress callback mapped onto whole-batch progress ((idx + frac) / total); per-file and batch metrics.
 5. Metrics: elapsed via time.perf_counter, RTF = audio_seconds / elapsed, words/min. First runs include model downloads — warm runs only for comparisons.
 6. UI: gr.Blocks; multi-file gr.File in, engine dropdown, per-engine voice controls, engine-aware preview button (synthesizes a sentence announcing the voice name), gr.Files out.
