@@ -30,4 +30,4 @@ app.py (whole app), requirements.txt, README.md (setup, GPU notes, engine table,
 4. Layout regroup: engine controls are interleaved (preview button sits under the Kokoro dropdown; labels imply per-engine ownership).
 
 ## Maintenance
-This file is canonical in the repo. A copy is deployed to the Textcast Claude project's knowledge; re-upload there whenever this file changes.
+This file is canonical in the repo. The Textcast Claude project reads it via the GitHub connector (enepac/textcast, main); after any change, commit, push, and click Sync on the repo card in the project's Context panel — the connector does not auto-sync on push.
