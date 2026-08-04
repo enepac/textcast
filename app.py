@@ -50,10 +50,28 @@ CHATTERBOX_MAX_CHUNK_CHARS = 300  # Chatterbox caps each generate() (~40s); keep
 MP3_BITRATE = "64k"     # plenty for speech; raise to 128k if you prefer
 DEFAULT_OUTPUT_DIR = "output"  # where converted MP3s are kept (overridable in the UI)
 BROWSE_ROOT = "/mnt/c/Users/suberu"  # Windows user profile as seen from WSL
-# Resolved once at startup: off WSL (or if that profile is missing) the folder
-# browser falls back to the home directory instead of failing to build.
-EFFECTIVE_BROWSE_ROOT = BROWSE_ROOT if os.path.isdir(BROWSE_ROOT) else os.path.expanduser("~")
-BROWSING_WINDOWS_PROFILE = EFFECTIVE_BROWSE_ROOT == BROWSE_ROOT
+WSL_MOUNT_ROOT = "/mnt"  # every mounted Windows drive: /mnt/c, /mnt/d, …
+QUICK_JUMP_NAMES = ("Desktop", "Documents", "Downloads", "Music")
+
+
+def _resolve_browse_root() -> tuple[str, str]:
+    """Pick the folder browser's root once at startup, widest first: all mounted
+    drives, else the Windows user profile, else the home directory off WSL.
+    Returns (root, accordion label) so the label never claims the wrong scope."""
+    if os.path.isdir(WSL_MOUNT_ROOT):
+        return WSL_MOUNT_ROOT, "Browse for a folder (all drives)"
+    if os.path.isdir(BROWSE_ROOT):
+        return BROWSE_ROOT, "Browse for a folder (Windows: C:\\Users\\suberu)"
+    return os.path.expanduser("~"), "Browse for a folder"
+
+
+EFFECTIVE_BROWSE_ROOT, BROWSE_LABEL = _resolve_browse_root()
+# Shortcut buttons for the usual Windows destinations — only the ones that exist.
+QUICK_JUMP_FOLDERS = [
+    (name, os.path.join(BROWSE_ROOT, name))
+    for name in QUICK_JUMP_NAMES
+    if os.path.isdir(os.path.join(BROWSE_ROOT, name))
+]
 VOICES_DIR = "voices"   # reference-audio clips for Chatterbox voice cloning
 VOICE_MANIFEST = os.path.join(VOICES_DIR, "voices.json")  # stem -> {country, gender} labels
 
@@ -419,6 +437,19 @@ def set_output_dir(selected: str | None):
     return gr.update(value=path)
 
 
+def create_output_folder(path: str) -> str:
+    """Create (or confirm) the output folder now, on demand. Conversion already
+    creates it, so this only makes that explicit: the folder shows up in the
+    browser immediately, and a bad path is reported before a long run instead of
+    after it. Returns a status line rather than raising, so the message lands in
+    the UI next to the textbox that caused it."""
+    try:
+        resolved = prepare_output_dir(path)
+    except gr.Error as e:
+        return f"⚠️ {e.message}"
+    return f"✅ Ready: `{resolved}`"
+
+
 def wav_to_mp3(audio: np.ndarray, sample_rate: int, out_basename: str,
                out_dir: str | None = None) -> str:
     """Encode audio to MP3. With out_dir, the MP3 lands there under a
@@ -563,26 +594,41 @@ with gr.Blocks(title="Text → MP3 (open-source TTS)") as demo:
             )
             rescan_btn = gr.Button("Rescan voices", size="sm")
 
-    output_dir = gr.Textbox(
-        value=DEFAULT_OUTPUT_DIR,
-        label="Output folder (MP3s are saved here)",
-        placeholder=DEFAULT_OUTPUT_DIR,
-        info="Relative to the app folder, or an absolute path like "
-             "/home/you/audiobooks or ~/audiobooks. A Windows path such as "
-             "C:\\Users\\suberu\\Music works too. Use Browse below to fill "
-             "this in, or type a folder that does not exist yet — it is created "
-             "if missing. Existing files are never overwritten.",
-    )
+    with gr.Row():
+        output_dir = gr.Textbox(
+            value=DEFAULT_OUTPUT_DIR,
+            label="Output folder (MP3s are saved here)",
+            placeholder=DEFAULT_OUTPUT_DIR,
+            info="Relative to the app folder, or an absolute path like "
+                 "/home/you/audiobooks or ~/audiobooks. A Windows path such as "
+                 "C:\\Users\\suberu\\Music works too. Use Browse below to fill "
+                 "this in, or type a folder that does not exist yet — it is "
+                 "created if missing. Existing files are never overwritten.",
+            scale=4,
+        )
+        create_dir_btn = gr.Button("Create this folder", size="sm", scale=1)
 
-    with gr.Accordion(
-        "Browse for a folder (Windows: C:\\Users\\suberu)"
-        if BROWSING_WINDOWS_PROFILE else "Browse for a folder",
-        open=False,
-    ):
+    output_dir_status = gr.Markdown()
+
+    with gr.Accordion(BROWSE_LABEL, open=False):
+        if QUICK_JUMP_FOLDERS:
+            with gr.Row():
+                for _name, _path in QUICK_JUMP_FOLDERS:
+                    gr.Button(_name, size="sm").click(
+                        fn=lambda p=_path: p,
+                        inputs=None,
+                        outputs=[output_dir],
+                    )
         output_dir_browser = gr.FileExplorer(
             glob="*", file_count="single", root_dir=EFFECTIVE_BROWSE_ROOT,
             label="Pick an existing folder", height=300,
         )
+
+    create_dir_btn.click(
+        fn=create_output_folder,
+        inputs=[output_dir],
+        outputs=[output_dir_status],
+    )
 
     output_dir_browser.change(
         fn=set_output_dir,

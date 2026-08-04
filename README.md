@@ -85,11 +85,18 @@ underneath opens a file explorer for picking an *existing* folder, which fills
 the field for you; typing a path by hand still works and is the way to send
 audio to a folder that doesn't exist yet.
 
-On WSL the browser is rooted at the Windows user profile
-(`/mnt/c/Users/suberu`, i.e. `C:\Users\suberu`) so you can save straight into
-Windows folders; elsewhere it falls back to your home directory. Windows-style
-paths are accepted in the textbox too — `C:\Users\suberu\Music` and
-`C:/Users/suberu/Music` are both translated to `/mnt/c/Users/suberu/Music`. Existing files are never
+On WSL the browser is rooted at `/mnt`, so every mounted Windows drive
+(`/mnt/c`, `/mnt/d`, …) is reachable; it falls back to the Windows user profile
+and then to your home directory when those mounts aren't present. **Desktop**,
+**Documents**, **Downloads**, and **Music** quick-jump buttons fill the field
+with the matching folder under `C:\Users\suberu` (only the ones that exist are
+shown). Windows-style paths are accepted in the textbox too —
+`C:\Users\suberu\Music` and `C:/Users/suberu/Music` are both translated to
+`/mnt/c/Users/suberu/Music`.
+
+**Create this folder** next to the field creates the folder right away and
+reports the absolute path (or what went wrong). It's optional: a typed folder is
+still created automatically when you convert. Existing files are never
 overwritten — a second conversion of `chapter.txt` is saved as
 `chapter (1).mp3`. The converted files also remain downloadable from the UI.
 

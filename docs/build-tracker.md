@@ -12,7 +12,7 @@ Governing document for monitoring the build. Update this file (via Claude Code h
 | Chatterbox Turbo engine | Shipped | 1.4x warm; default cloning engine |
 | Reference-voice system (folder scan + manifest labels + Rescan) | Shipped | 12 audited CA voices; drop-in extensible |
 | Voice preview (engine-aware, self-announcing) | Shipped | All four engines |
-| Output folder (validated, collision-safe MP3 saving) | Shipped | Default output/; path checked before synthesis; Browse picker (gr.FileExplorer) fills the field |
+| Output folder (validated, collision-safe MP3 saving) | Shipped | Default output/; path checked before synthesis; Browse picker (gr.FileExplorer) rooted at /mnt fills the field, plus quick jumps and a Create this folder button |
 | Speaker-audit tooling (audit_voices.py) | Shipped | Gate for all new voices |
 | Voice miner (get_ca_voices.py) | Shipped | client_id dedup, gender buckets, scratch-venv doc'd |
 | Docs suite (state, flight recorder, guide, tracker, continuity) | Shipped | This sequence |
@@ -35,6 +35,7 @@ Governing document for monitoring the build. Update this file (via Claude Code h
 - Documentation-currency gate: whenever a change lands that makes a governing document stale (app behavior, engine set, voices, benchmarks, workflow, environment facts, or a new/closed workstream), the doc update ships in the same turn as the change, not on request. Claude decides which docs are affected and emits their handoffs unprompted: textcast-state.md for app state, docs/build-tracker.md for status/backlog/decisions, docs/build-guide.md for replayable procedure changes, docs/flight-recorder.md for incidents and their root causes, docs/continuity.md for workflow or startup changes. A code change committed without its doc update is incomplete work.
 
 ## Decision log (one line each; newest first)
+- 2026-08-03: Folder browser rooted at /mnt (all Windows drives) with quick jumps and an explicit Create this folder button.
 - 2026-08-03: Folder browser rooted at the Windows user profile (/mnt/c/Users/suberu) with a home-directory fallback; typed Windows paths (C:\...) are translated to /mnt/<drive>/.
 - 2026-08-03: Output folder gains a clickable Browse picker (gr.FileExplorer); typed paths remain authoritative and can create new folders.
 - 2026-08-03: MP3s now saved to a user-selected output folder (default output/), validated before processing; never overwrites existing files.
